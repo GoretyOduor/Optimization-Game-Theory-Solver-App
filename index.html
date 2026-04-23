@@ -1,0 +1,282 @@
+import streamlit as st
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+from scipy.optimize import minimize, linprog
+from sklearn.cluster import KMeans
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.preprocessing import StandardScaler
+import openai
+import json
+import io
+
+st.set_page_config(page_title="Optimization & Game Theory Solver", layout="wide")
+st.title("🧠 Optimization & Game Theory Solver (Pattern Recognition ML)")
+st.markdown("---")
+
+st.sidebar.header("🤖 LLM Configuration (OpenAI)")
+openai_key = st.sidebar.text_input("OpenAI API Key", type="password", help="Enter your key for LLM explanations")
+if openai_key:
+    openai.api_key = openai_key
+
+with st.expander("📚 Theory & Geometry", expanded=False):
+    col1, col2 = st.columns(2)
+    with col1:
+        st.subheader("Optimization Theory")
+        st.latex(r"\min_{x \in \mathbb{R}^n} f(x) \quad \text{s.t.} \quad g_i(x) \leq 0, h_j(x)=0")
+        st.write("**Gradient Descent**: $x_{k+1} = x_k - \\alpha \\nabla f(x_k)$")
+        st.write("**KKT Conditions**: Necessary for constrained optima.")
+        st.subheader("Game Theory")
+        st.latex(r"\text{Nash Equilibrium: } \forall i, u_i(s_i^*, s_{-i}^*) \geq u_i(s_i, s_{-i}^*)")
+        st.write("**Prisoner's Dilemma**: Dominant strategy equilibrium.")
+    with col2:
+        st.subheader("Geometry Visualization")
+        fig, ax = plt.subplots()
+        x = np.linspace(-2, 4, 100)
+        y = (x-1)**2 + 2
+        ax.plot(x, y, 'b-', label=r'$f(x)=(x-1)^2+2$')
+        ax.plot(1, 2, 'ro', label='Global min at x=1')
+        ax.set_xlabel('x')
+        ax.set_ylabel('f(x)')
+        ax.legend()
+        ax.grid(True)
+        st.pyplot(fig)
+        st.caption("Convex function geometry: Unique global minimum.")
+
+st.header("📐 Step-by-Step Hand Calculations")
+calc_type = st.selectbox("Choose calculation", ["Newton's Method (1D)", "Lagrange Multiplier", "2x2 Game Nash Equilibrium"])
+if calc_type == "Newton's Method (1D)":
+    st.subheader("Find root of f'(x)=0 for f(x)=x^3 - 2x - 5")
+    x0 = st.number_input("Initial guess", value=2.0, step=0.1)
+    steps = []
+    x = x0
+    for i in range(5):
+        f_prime = 3*x**2 - 2
+        f_double = 6*x
+        if f_double == 0:
+            break
+        x_new = x - f_prime/f_double
+        steps.append(f"Iter {i+1}: x = {x:.4f}, f'(x)={f_prime:.4f}, x_next={x_new:.4f}")
+        x = x_new
+    st.write("**Steps:**")
+    for s in steps:
+        st.write(s)
+    st.success(f"Approximate root of derivative (optimum): x = {x:.4f}")
+elif calc_type == "Lagrange Multiplier":
+    st.latex(r"\text{Minimize } f(x,y)=x^2+y^2 \text{ subject to } x+y=10")
+    st.write("Step 1: Form Lagrangian $\\mathcal{L}=x^2+y^2+\\lambda(10-x-y)$")
+    st.write("Step 2: Derivatives: $\\partial/\\partial x = 2x - \\lambda =0$, $\\partial/\\partial y = 2y - \\lambda=0$")
+    st.write("Step 3: Hence $x=y$, constraint gives $2x=10 \\Rightarrow x=5, y=5$")
+    st.write("Step 4: Minimum value = $5^2+5^2=50$")
+    st.latex(r"\text{Optimal point: } (5,5) \text{ with } \lambda=10")
+else:
+    st.subheader("Nash Equilibrium for 2x2 Game")
+    st.write("Payoff matrix (Row player, Column player):")
+    a11 = st.number_input("(Row A, Col A)", value=3)
+    a12 = st.number_input("(Row A, Col B)", value=1)
+    a21 = st.number_input("(Row B, Col A)", value=2)
+    a22 = st.number_input("(Row B, Col B)", value=4)
+    st.write("Step 1: Check dominant strategies.")
+    row_opt1 = a11 > a21
+    row_opt2 = a12 > a22
+    if row_opt1 and row_opt2:
+        st.write("Row has dominant strategy: A")
+    else:
+        st.write("Row has no dominant strategy.")
+    col_opt1 = a11 > a12
+    col_opt2 = a21 > a22
+    if col_opt1 and col_opt2:
+        st.write("Column has dominant strategy: A → NE at (A,A)")
+    else:
+        st.write("Column has no dominant strategy. Solving mixed strategy:")
+        p = (a22 - a21) / (a11 - a12 - a21 + a22)
+        q = (a22 - a12) / (a11 - a12 - a21 + a22)
+        p = np.clip(p, 0, 1)
+        q = np.clip(q, 0, 1)
+        st.latex(f"p^* = {p:.3f}, q^* = {q:.3f}")
+        st.write(f"Mixed Nash: Row plays A with prob {p:.3f}, Column plays A with prob {q:.3f}")
+
+st.header("🤖 Pattern Recognition ML")
+ml_tab1, ml_tab2 = st.tabs(["KMeans Clustering", "RandomForest Regression"])
+with ml_tab1:
+    st.subheader("Upload CSV for Clustering")
+    cluster_file = st.file_uploader("Upload data (numeric columns)", type=["csv"], key="cluster")
+    if cluster_file:
+        df_clust = pd.read_csv(cluster_file)
+        st.dataframe(df_clust.head())
+        num_cols = st.multiselect("Select features for clustering", df_clust.columns)
+        if num_cols and st.button("Run KMeans"):
+            X = df_clust[num_cols].dropna()
+            scaler = StandardScaler()
+            X_scaled = scaler.fit_transform(X)
+            k = st.slider("Number of clusters", 2, 10, 3)
+            kmeans = KMeans(n_clusters=k, random_state=42)
+            labels = kmeans.fit_predict(X_scaled)
+            df_clust["Cluster"] = labels
+            st.write("Cluster centers (scaled):")
+            st.dataframe(pd.DataFrame(kmeans.cluster_centers_, columns=num_cols))
+            fig, ax = plt.subplots()
+            ax.scatter(X_scaled[:,0], X_scaled[:,1], c=labels, cmap='viridis')
+            ax.set_title("Clusters (first two features)")
+            st.pyplot(fig)
+            st.success("Pattern recognition complete. Use clusters for game strategies.")
+with ml_tab2:
+    st.subheader("Upload CSV for Regression (Optimization Proxy)")
+    reg_file = st.file_uploader("Upload data (target column last)", type=["csv"], key="reg")
+    if reg_file:
+        df_reg = pd.read_csv(reg_file)
+        st.dataframe(df_reg.head())
+        target = st.selectbox("Select target variable", df_reg.columns)
+        features = [c for c in df_reg.columns if c != target]
+        if features and st.button("Train RandomForest"):
+            X = df_reg[features].dropna()
+            y = df_reg[target].loc[X.index]
+            X_scaled = StandardScaler().fit_transform(X)
+            rf = RandomForestRegressor(n_estimators=100, random_state=42)
+            rf.fit(X_scaled, y)
+            st.write(f"R² score: {rf.score(X_scaled, y):.3f}")
+            st.write("Feature importances:")
+            imp_df = pd.DataFrame({"feature": features, "importance": rf.feature_importances_}).sort_values("importance", ascending=False)
+            st.bar_chart(imp_df.set_index("feature"))
+            st.success("ML model can predict outcomes for optimization problems.")
+
+st.header("⚙️ Optimization Solver")
+opt_type = st.radio("Problem type", ["Univariate (minimize)", "Linear Programming (LP)"])
+if opt_type == "Univariate (minimize)":
+    func_str = st.text_input("Function f(x) (use numpy syntax)", value="(x-3)**2 + 1")
+    bounds = st.slider("Range for x", -10.0, 10.0, (-5.0, 5.0))
+    try:
+        def f(x):
+            return eval(func_str, {"x": x[0], "np": np})
+        res = minimize(f, x0=[0], bounds=[bounds], method='L-BFGS-B')
+        st.write(f"**Optimal x:** {res.x[0]:.4f}")
+        st.write(f"**Minimum value:** {res.fun:.4f}")
+        x_vals = np.linspace(bounds[0], bounds[1], 200)
+        y_vals = [eval(func_str, {"x": xi, "np": np}) for xi in x_vals]
+        fig, ax = plt.subplots()
+        ax.plot(x_vals, y_vals)
+        ax.plot(res.x[0], res.fun, 'ro')
+        ax.set_title("Objective Function")
+        st.pyplot(fig)
+    except Exception as e:
+        st.error(f"Error: {e}. Use np.exp, np.sin etc.")
+else:
+    st.latex(r"\min c^T x \quad s.t. \quad A_{ub}x \leq b_{ub}, \quad A_{eq}x = b_{eq}, \quad x \geq 0")
+    c = st.text_input("Objective coefficients c (comma-separated)", "[-1, -2]")
+    A_ub = st.text_input("Inequality matrix A_ub (rows; semicolon)", "[[1,1], [2,1]]")
+    b_ub = st.text_input("RHS b_ub (comma)", "[5,8]")
+    if st.button("Solve LP"):
+        try:
+            c_arr = np.array(json.loads(c))
+            A_ub_arr = np.array(json.loads(A_ub))
+            b_ub_arr = np.array(json.loads(b_ub))
+            res = linprog(c_arr, A_ub=A_ub_arr, b_ub=b_ub_arr, method='highs')
+            if res.success:
+                st.success(f"Optimal value: {res.fun:.4f}")
+                st.write("Decision variables:", res.x)
+            else:
+                st.error("No solution found.")
+        except:
+            st.error("Invalid format. Use e.g. [-1, -2] and [[1,1], [2,1]]")
+
+st.header("🎲 Game Theory Solver (2-Player)")
+game_type = st.selectbox("Game type", ["Constant-sum", "General-sum (Bimatrix)"])
+if game_type == "Constant-sum":
+    st.write("Row payoff matrix (rows: Row's actions, cols: Col's actions)")
+    rows = st.number_input("Number of row actions", min_value=2, max_value=5, value=2)
+    cols = st.number_input("Number of column actions", min_value=2, max_value=5, value=2)
+    matrix_data = []
+    for i in range(rows):
+        row_vals = st.text_input(f"Row {i+1} payoffs (comma-separated, {cols} numbers)", key=f"row{i}")
+        if row_vals:
+            matrix_data.append([float(x) for x in row_vals.split(",")])
+    if matrix_data and len(matrix_data)==rows and all(len(r)==cols for r in matrix_data):
+        payoff = np.array(matrix_data)
+        st.write("Row's payoff matrix:")
+        st.dataframe(pd.DataFrame(payoff))
+        from scipy.optimize import linprog
+        c = [-1] * cols
+        A_ub = -payoff.T
+        b_ub = [-1] * rows
+        bounds = [(0, None)] * cols
+        res = linprog(c, A_ub=A_ub, b_ub=b_ub, bounds=bounds, method='highs')
+        if res.success:
+            col_mixed = res.x / sum(res.x)
+            value = 1 / sum(res.x)
+            st.write(f"Game value: {value:.3f}")
+            st.write("Column's mixed strategy:", col_mixed)
+            st.write("Row's strategy: solve dual")
+            res_row = linprog([1]*rows, A_ub=payoff, b_ub=[1]*cols, bounds=[(0,None)]*rows, method='highs')
+            if res_row.success:
+                row_mixed = res_row.x / sum(res_row.x)
+                st.write("Row's mixed strategy:", row_mixed)
+else:
+    st.write("Bimatrix (Row, Col) payoffs")
+    r1 = st.number_input("Row A vs Col A payoff", value=3)
+    c1 = st.number_input("Col A vs Row A payoff", value=3)
+    r2 = st.number_input("Row A vs Col B payoff", value=0)
+    c2 = st.number_input("Col B vs Row A payoff", value=5)
+    r3 = st.number_input("Row B vs Col A payoff", value=5)
+    c3 = st.number_input("Col A vs Row B payoff", value=0)
+    r4 = st.number_input("Row B vs Col B payoff", value=1)
+    c4 = st.number_input("Col B vs Row B payoff", value=1)
+    row_mat = np.array([[r1, r2], [r3, r4]])
+    col_mat = np.array([[c1, c2], [c3, c4]])
+    st.write("Row payoff matrix:")
+    st.dataframe(row_mat)
+    st.write("Column payoff matrix:")
+    st.dataframe(col_mat)
+    p = np.array([0.5, 0.5])
+    q = np.array([0.5, 0.5])
+    for _ in range(10):
+        br_row = np.argmax(row_mat @ q)
+        new_p = np.zeros(2)
+        new_p[br_row] = 1.0
+        br_col = np.argmax(col_mat.T @ p)
+        new_q = np.zeros(2)
+        new_q[br_col] = 1.0
+        p = 0.9*p + 0.1*new_p
+        q = 0.9*q + 0.1*new_q
+    st.write(f"Approx mixed NE: Row strategy = [{p[0]:.3f}, {p[1]:.3f}], Col = [{q[0]:.3f}, {q[1]:.3f}]")
+
+st.header("📂 Upload Data & Get Solutions")
+uploaded_file = st.file_uploader("Upload CSV (any problem data)", type=["csv"])
+if uploaded_file:
+    data = pd.read_csv(uploaded_file)
+    st.subheader("Uploaded Data Preview")
+    st.dataframe(data.head())
+    st.subheader("AI-Powered Solution (LLM)")
+    if openai_key:
+        if st.button("Ask LLM to Solve Optimization/Game"):
+            sample = data.head(3).to_string()
+            prompt = f"Given this data:\n{sample}\nSuggest an optimization problem or game theory model that fits. Provide a step-by-step solution plan."
+            try:
+                response = openai.ChatCompletion.create(
+                    model="gpt-3.5-turbo",
+                    messages=[{"role": "user", "content": prompt}],
+                    temperature=0.7
+                )
+                st.write(response.choices[0].message.content)
+            except Exception as e:
+                st.error(f"LLM error: {e}")
+    else:
+        st.warning("Add OpenAI API key in sidebar for LLM insights.")
+    st.subheader("Automatic Pattern Recognition on Uploaded Data")
+    numeric_data = data.select_dtypes(include=[np.number])
+    if numeric_data.shape[1] >= 2:
+        kmeans_auto = KMeans(n_clusters=3, random_state=42)
+        clusters = kmeans_auto.fit_predict(numeric_data.fillna(0))
+        data["Cluster_Label"] = clusters
+        st.write("Clustering applied: new column 'Cluster_Label'")
+        st.dataframe(data[["Cluster_Label"] + list(numeric_data.columns[:2])].head())
+        fig, ax = plt.subplots()
+        ax.scatter(numeric_data.iloc[:,0], numeric_data.iloc[:,1], c=clusters, cmap='rainbow')
+        ax.set_xlabel(numeric_data.columns[0])
+        ax.set_ylabel(numeric_data.columns[1])
+        st.pyplot(fig)
+        st.success("Patterns detected. Use clusters to define game strategies or optimize within groups.")
+    else:
+        st.info("Need at least 2 numeric columns for pattern recognition.")
+
+st.markdown("---")
+st.caption("Built with ❤️ using Streamlit, Scikit-learn, SciPy, and OpenAI. Upload your data and explore optimization & game theory.")
